@@ -1,0 +1,67 @@
+name: Public mathematical dependency smoke test
+on:
+  pull_request:
+    branches: ['infra/lts-preflight-base']
+    paths: ['.github/workflows/lts-math-dependencies.yml']
+permissions:
+  contents: read
+concurrency:
+  group: lts-math-dependencies
+  cancel-in-progress: true
+jobs:
+  python-solvers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Install and test public Python dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/mathenv"
+          source "$RUNNER_TEMP/mathenv/bin/activate"
+          python -m pip install --only-binary=:all: sympy numpy scipy mpmath networkx z3-solver cvc5 python-flint hypothesis
+          python -m pip check
+          python - <<'PY'
+          import z3, cvc5, flint, sympy, numpy, scipy, mpmath, networkx, hypothesis
+          from hypothesis import given, strategies as st
+          from importlib.metadata import version
+          x=z3.Int("x")
+          s=z3.Solver(); s.add(x>2,x<3); assert s.check()==z3.unsat
+          t=cvc5.Solver(); t.setLogic("QF_LIA")
+          n=t.mkConst(t.getIntegerSort(),"n")
+          t.assertFormula(t.mkTerm(cvc5.Kind.EQUAL,n,t.mkInteger(5)))
+          assert t.checkSat().isSat()
+          assert flint.fmpz(12).factor()==[(2,2),(3,1)]
+          assert sympy.factor(sympy.Symbol("x")**2-1)==(sympy.Symbol("x")-1)*(sympy.Symbol("x")+1)
+          assert networkx.is_isomorphic(networkx.path_graph(3),networkx.path_graph(3))
+          @given(st.integers())
+          def check(n): assert (n+1)-1==n
+          check()
+          for p in ["sympy","numpy","scipy","mpmath","networkx","z3-solver","cvc5","python-flint","hypothesis"]: print(p,version(p))
+          print("MATH_PYTHON_SMOKE_OK")
+          PY
+          python -m pip freeze
+  algebra-tools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Install and test public algebra packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gap pari-gp singular nauty
+          printf 'Print(Size(SymmetricGroup(4)),"\\n"); QUIT;\n' | gap -q | grep -x 24
+          printf 'print(isprime(101)); quit\n' | gp -q | grep -x 1
+          printf 'ring r=0,x,dp; factorize(x^2-1); quit;\n' | Singular -q
+          nauty-geng -q 4 | wc -l | grep -E '^ *11$'
+          dpkg-query -W gap pari-gp singular nauty
+          echo MATH_ALGEBRA_SMOKE_OK
+      - name: Install and test SageMath
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends sagemath
+          sage -c 'assert factor(91)==7*13; assert QQ(1)/3+QQ(2)/3==1; print("MATH_SAGE_SMOKE_OK")'
+          sage --version
