@@ -96,9 +96,10 @@ jobs:
           git clone --depth 1 https://github.com/psal/jstylo.git /tmp/jstylo
           cd /tmp/jstylo
           git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = bdc5a9e79adb35795819de147bb21ce2908ae45d
           mkdir -p lib
           curl -fL --retry 2 https://raw.githubusercontent.com/psal/jstylo/2.3.0/lib/jgaap-5.2.0-lite.jar -o lib/jgaap-5.2.0-lite.jar
-          sha256sum lib/jgaap-5.2.0-lite.jar
+          echo '19dbb7d12581714351baa46adaa2d928a5313b3ded390851c405bf98d5811a1f  lib/jgaap-5.2.0-lite.jar' | sha256sum -c -
           python3 - <<'PY'
           from pathlib import Path
           p = Path('src/test/java/edu/drexel/psal/jstylo/test/CacheTests.java')
@@ -124,6 +125,8 @@ jobs:
           scaling = scaling.replace(cv, '.analysisType(FullAPI.analysisType.CROSS_VALIDATION).chunkDocs(false).useCache(true).build()')
           s = before + no_chunk + first + second + scaling + after
           s = s.replace('f.getName() != "chunked"', '!"chunked".equals(f.getName())')
+          # Normalize only the changed conditional lines; preserve the rest of the upstream file.
+          s = '\n'.join(('            ' + line.lstrip()) if 'if (!"chunked".equals(f.getName()))' in line else line for line in s.split('\n'))
           p.write_text(s)
           PY
           git diff --check
