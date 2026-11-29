@@ -36,5 +36,5 @@ jobs:
           set -euo pipefail
           conda="$RUNNER_TEMP/miniforge/bin/conda"
           "$conda" run -p "$RUNNER_TEMP/sage-env" sage --version
-          "$conda" run -p "$RUNNER_TEMP/sage-env" sage -c 'assert factor(91)==7*13; assert QQ(1)/3+QQ(2)/3==1; assert matrix(QQ,[[1,2],[3,4]]).det()==-2; assert graphs.CompleteGraph(4).chromatic_number()==4; assert len(SymmetricGroup(4))==24; print("SAGE_RUNTIME_SMOKE_OK")'
+          "$conda" run -p "$RUNNER_TEMP/sage-env" sage -c 'assert list(factor(91))==[(7,1),(13,1)], "factorization"; assert QQ(1)/3+QQ(2)/3==1, "rational arithmetic"; assert matrix(QQ,[[1,2],[3,4]]).det()==-2, "determinant"; assert graphs.CompleteGraph(4).chromatic_number()==4, "chromatic number"; assert SymmetricGroup(4).order()==24, "group order"; print("SAGE_RUNTIME_SMOKE_OK")'
           "$conda" list -p "$RUNNER_TEMP/sage-env" --explicit
