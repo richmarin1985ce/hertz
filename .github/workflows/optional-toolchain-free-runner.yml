@@ -99,4 +99,42 @@ jobs:
           mkdir -p lib
           curl -fL --retry 2 https://raw.githubusercontent.com/psal/jstylo/2.3.0/lib/jgaap-5.2.0-lite.jar -o lib/jgaap-5.2.0-lite.jar
           sha256sum lib/jgaap-5.2.0-lite.jar
-          mvn -B clean install
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/test/java/edu/drexel/psal/jstylo/test/CacheTests.java')
+          s = p.read_text()
+          # API defaults changed to false; explicitly opt in to the feature each test exercises.
+          s = s.replace('public void setUp() {', 'public void setUp() {\n        Chunker.getOriginalAuthorMap().clear();', 1)
+          s = s.replace('.useCache(false).build()', '.chunkDocs(true).useCache(false).build()')
+          a = s.index('public void testWithoutChunking()')
+          b = s.index('public void testWithChunking()')
+          c = s.index('public void scalingCached()')
+          d = s.index('public static boolean deleteRecursive(', c)
+          before, no_chunk, with_chunk, scaling, after = s[:a], s[a:b], s[b:c], s[c:d], s[d:]
+          flag = '.analysisType(FullAPI.analysisType.TRAIN_TEST_UNKNOWN).build()'
+          assert no_chunk.count(flag) == 2
+          no_chunk = no_chunk.replace(flag, '.analysisType(FullAPI.analysisType.TRAIN_TEST_UNKNOWN).chunkDocs(false).useCache(true).build()')
+          split = with_chunk.index('Chunker.shouldChunkTrainDocs(false);')
+          first, second = with_chunk[:split], with_chunk[split:]
+          assert first.count(flag) == 4 and second.count(flag) == 4
+          first = first.replace(flag, '.analysisType(FullAPI.analysisType.TRAIN_TEST_UNKNOWN).chunkDocs(true).useCache(true).build()')
+          second = second.replace(flag, '.analysisType(FullAPI.analysisType.TRAIN_TEST_UNKNOWN).chunkDocs(false).useCache(true).build()')
+          cv = '.analysisType(FullAPI.analysisType.CROSS_VALIDATION).build()'
+          assert scaling.count(cv) == 2
+          scaling = scaling.replace(cv, '.analysisType(FullAPI.analysisType.CROSS_VALIDATION).chunkDocs(false).useCache(true).build()')
+          s = before + no_chunk + first + second + scaling + after
+          s = s.replace('f.getName() != "chunked"', '!"chunked".equals(f.getName())')
+          p.write_text(s)
+          PY
+          git diff --check
+          git diff --stat
+          git diff -- src/test/java/edu/drexel/psal/jstylo/test/CacheTests.java
+          mvn -B -e clean install
+      - name: Retain JStylo test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jstylo-test-reports
+          path: /tmp/jstylo/target/surefire-reports/
+          if-no-files-found: warn
+          retention-days: 3
