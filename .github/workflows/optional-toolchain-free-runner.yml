@@ -1,0 +1,143 @@
+name: Free standard runner dependency preflight
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/optional-toolchain-free-runner.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  allocation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Basic runner verification
+        run: |
+          set -euxo pipefail
+          uname -srm
+          python3 --version
+          printf '::notice::Standard runner allocated successfully\n'
+  python-nlp:
+    needs: allocation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy scipy scikit-learn statsmodels nltk spacy stanza lexicalrichness textstat
+      - run: python -m spacy download en_core_web_sm
+      - run: python -m nltk.downloader punkt_tab averaged_perceptron_tagger_eng stopwords
+      - run: python -c "import stanza; stanza.download('en', processors='tokenize,pos,lemma,depparse')"
+      - run: |
+          python - <<'PY'
+          import spacy, stanza, nltk, scipy, sklearn, numpy, statsmodels
+          from lexicalrichness import LexicalRichness
+          doc=spacy.load('en_core_web_sm')('The reader opened the book.')
+          assert any(t.dep_=='ROOT' for t in doc)
+          assert nltk.pos_tag(['The','reader'])
+          assert LexicalRichness('a short sentence').words==3
+          p=stanza.Pipeline('en',processors='tokenize,pos,lemma,depparse',use_gpu=False)
+          assert p('A reader opened a book.').sentences[0].words
+          print('NLP runtime smoke passed')
+          PY
+          python -m pip freeze
+  r-stylo:
+    needs: allocation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+      - run: |
+          Rscript -e 'install.packages("stylo",repos="https://cloud.r-project.org"); library(stylo); print(packageVersion("stylo")); m <- matrix(c(1,2,4,5,3,6,2,8,7),nrow=3); d <- dist.delta(m); stopifnot(all(is.finite(as.vector(d)))); print(d); sessionInfo()'
+  jgaap:
+    needs: allocation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+      - name: Resolve and inspect upstream release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/evllabs/JGAAP/releases --paginate --jq '.[] | .assets[] | select(.name|test("\\.jar$";"i")) | [.name,.browser_download_url] | @tsv' > /tmp/jgaap-assets.tsv
+          cat /tmp/jgaap-assets.tsv
+          if test -s /tmp/jgaap-assets.tsv; then
+            url=$(head -n1 /tmp/jgaap-assets.tsv | cut -f2)
+            curl -fL --retry 2 "$url" -o /tmp/jgaap.jar
+            sha256sum /tmp/jgaap.jar
+            jar tf /tmp/jgaap.jar > /tmp/jgaap-classes.txt
+            grep -E 'com/jgaap/.*(CLI|API).*class' /tmp/jgaap-classes.txt
+          else
+            git clone --depth 1 https://github.com/evllabs/JGAAP.git /tmp/jgaap-src
+            git -C /tmp/jgaap-src rev-parse HEAD
+            cd /tmp/jgaap-src
+            build=$(find . -name build.xml -print -quit)
+            test -n "$build"
+            ant -f "$build" -p
+            ant -f "$build"
+          fi
+  jstylo:
+    needs: allocation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+      - name: Build upstream JStylo
+        run: |
+          git clone --depth 1 https://github.com/psal/jstylo.git /tmp/jstylo
+          cd /tmp/jstylo
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = bdc5a9e79adb35795819de147bb21ce2908ae45d
+          mkdir -p lib
+          curl -fL --retry 2 https://raw.githubusercontent.com/psal/jstylo/2.3.0/lib/jgaap-5.2.0-lite.jar -o lib/jgaap-5.2.0-lite.jar
+          echo '19dbb7d12581714351baa46adaa2d928a5313b3ded390851c405bf98d5811a1f  lib/jgaap-5.2.0-lite.jar' | sha256sum -c -
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/test/java/edu/drexel/psal/jstylo/test/CacheTests.java')
+          s = p.read_text()
+          # API defaults changed to false; explicitly opt in to the feature each test exercises.
+          s = s.replace('public void setUp() {', 'public void setUp() {\n        Chunker.getOriginalAuthorMap().clear();', 1)
+          s = s.replace('.useCache(false).build()', '.chunkDocs(true).useCache(false).build()')
+          a = s.index('public void testWithoutChunking()')
+          b = s.index('public void testWithChunking()')
+          c = s.index('public void scalingCached()')
+          d = s.index('public static boolean deleteRecursive(', c)
+          before, no_chunk, with_chunk, scaling, after = s[:a], s[a:b], s[b:c], s[c:d], s[d:]
+          flag = '.analysisType(FullAPI.analysisType.TRAIN_TEST_UNKNOWN).build()'
+          assert no_chunk.count(flag) == 2
+          no_chunk = no_chunk.replace(flag, '.analysisType(FullAPI.analysisType.TRAIN_TEST_UNKNOWN).chunkDocs(false).useCache(true).build()')
+          split = with_chunk.index('Chunker.shouldChunkTrainDocs(false);')
+          first, second = with_chunk[:split], with_chunk[split:]
+          assert first.count(flag) == 4 and second.count(flag) == 4
+          first = first.replace(flag, '.analysisType(FullAPI.analysisType.TRAIN_TEST_UNKNOWN).chunkDocs(true).useCache(true).build()')
+          second = second.replace(flag, '.analysisType(FullAPI.analysisType.TRAIN_TEST_UNKNOWN).chunkDocs(false).useCache(true).build()')
+          cv = '.analysisType(FullAPI.analysisType.CROSS_VALIDATION).build()'
+          assert scaling.count(cv) == 2
+          scaling = scaling.replace(cv, '.analysisType(FullAPI.analysisType.CROSS_VALIDATION).chunkDocs(false).useCache(true).build()')
+          s = before + no_chunk + first + second + scaling + after
+          s = s.replace('f.getName() != "chunked"', '!"chunked".equals(f.getName())')
+          # Normalize only the changed conditional lines; preserve the rest of the upstream file.
+          s = '\n'.join(('            ' + line.lstrip()) if 'if (!"chunked".equals(f.getName()))' in line else line for line in s.split('\n'))
+          p.write_text(s)
+          PY
+          git diff --check
+          git diff --stat
+          git diff -- src/test/java/edu/drexel/psal/jstylo/test/CacheTests.java
+          mvn -B -e clean install
+      - name: Retain JStylo test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jstylo-test-reports
+          path: /tmp/jstylo/target/surefire-reports/
+          if-no-files-found: warn
+          retention-days: 3
